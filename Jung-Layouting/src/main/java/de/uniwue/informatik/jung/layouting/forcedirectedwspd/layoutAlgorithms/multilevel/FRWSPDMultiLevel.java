@@ -7,7 +7,6 @@ import de.uniwue.informatik.jung.layouting.forcedirectedwspd.layoutAlgorithms.ws
 import de.uniwue.informatik.jung.layouting.forcedirectedwspd.main.objectManager.AlgorithmReference;
 import de.uniwue.informatik.jung.layouting.forcedirectedwspd.wspd.SplitTree;
 import de.uniwue.informatik.jung.layouting.forcedirectedwspd.wspd.WellSeparatedPairDecomposition;
-import org.apache.commons.lang.NotImplementedException;
 
 import java.awt.*;
 
@@ -112,8 +111,8 @@ public abstract class FRWSPDMultiLevel<V, E> extends MultiLevelLayout<V, E> impl
 		//irregular case! see class javadoc
 		
 		try {
-			throw new NotImplementedException();
-		} catch (NotImplementedException e) {
+			throw new UnsupportedOperationException();
+		} catch (UnsupportedOperationException e) {
 			System.err.println("Problem: Calling a function designed for one SplitTree but there is more than one component!");
 			e.printStackTrace();
 		}
