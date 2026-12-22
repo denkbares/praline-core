@@ -18,6 +18,7 @@ import java.util.*;
 
 public class DrawingPreparation {
 
+    private final List<SidewaysExit> sidewaysExits = new ArrayList<>();
     private SugiyamaLayouter sugy;
     private DrawingInformation drawInfo;
     private SortingOrder sortingOrder;
@@ -399,7 +400,9 @@ public class DrawingPreparation {
 
         //do extra shifts at nodes with ports with multiple edges, to redraw them -> they should go as skewed edges
         // to that port
-        makeSpaceForSkewEdgesAtPortsWithMultipleEdges();
+        if (!sugy.getOptions().isMultiEdgePortsFromOnePoint()) {
+            makeSpaceForSkewEdgesAtPortsWithMultipleEdges();
+        }
 
         //</shifting involved>
 
@@ -470,6 +473,9 @@ public class DrawingPreparation {
         for (Port origPort : portsWithMultipleEdgesToBeRestoredLater) {
             restorePortsWithMultipleEdges(origPort, portsWithMultipleEdgesToBeRestoredLater);
         }
+
+        shortenSidewaysExits();
+        slantSidewaysExits();
 
         //restore ports of devices that have nothing but a port pairing to a port of another vertex
         for (VertexGroup vertexGroup : sugy.getGraph().getVertexGroups()) {
@@ -543,6 +549,193 @@ public class DrawingPreparation {
         }
     }
 
+    /**
+     * An edge that leaves its port sideways and has a horizontal part later on anyway can turn close to the port, as long as
+     * this creates no crossing and comes not too close to another edge.
+     */
+    private void shortenSidewaysExits() {
+        double pitch = drawInfo.getPortWidth() + drawInfo.getPortSpacing();
+        sidewaysExits.sort(Comparator.comparingDouble(exit -> Math.abs(exit.point(1).x - exit.point(0).x)));
+        for (SidewaysExit exit : sidewaysExits) {
+            if (runsAcrossOtherPorts(exit)) {
+                routeAroundOtherPorts(exit);
+                continue;
+            }
+            //with 4 points, the later horizontal part is the sideways exit of the port at the other end
+            if (exit.size() < 5) continue;
+            Point2D.Double turn = exit.point(1);
+            Point2D.Double nextTurn = exit.point(2);
+            Point2D.Double afterwards = exit.point(3);
+            if (turn.x != nextTurn.x || nextTurn.y != afterwards.y) continue;
+
+            Rectangle port = (Rectangle) exit.port.getShape();
+            double portX = port.getXPosition() + port.getWidth() / 2;
+            double direction = Math.signum(turn.x - portX);
+            double maxDistance = Math.abs(turn.x - portX);
+            List<Double> candidates = new ArrayList<>();
+            double distanceAfterwards = (afterwards.x - portX) * direction;
+            boolean canBecomeStraight = exit.point(4).x == afterwards.x;
+            if (canBecomeStraight && distanceAfterwards >= pitch && distanceAfterwards < maxDistance) {
+                candidates.add(afterwards.x);
+            }
+            for (double distance = pitch; distance < maxDistance; distance += pitch) {
+                candidates.add(portX + direction * distance);
+            }
+
+            List<Line2D.Double> others = getEdgeSegmentsWithout(exit.path);
+            int crossings = countCrossings(turn.x, turn.y, nextTurn.y, afterwards.x, others);
+            for (double x : candidates) {
+                if (isTooClose(x, turn.y, nextTurn.y, afterwards.x, others)
+                        || countCrossings(x, turn.y, nextTurn.y, afterwards.x, others) > crossings) {
+                    continue;
+                }
+                turn.x = x;
+                nextTurn.x = x;
+                if (x == afterwards.x) {
+                    exit.path.getBendPoints().removeIf(point -> point == nextTurn || point == afterwards);
+                }
+                break;
+            }
+        }
+    }
+
+    /**
+     * Up to here the edges leave their port horizontally, now they get a slight angle, which should stay slight also with
+     * a large distance between the horizontal parts.
+     */
+    private void slantSidewaysExits() {
+        double slant = Math.min(drawInfo.getEdgeDistanceVertical(), drawInfo.getEdgeDistanceHorizontal());
+        for (SidewaysExit exit : sidewaysExits) {
+            Point2D.Double turn = exit.point(1);
+            double space = exit.point(2).y - turn.y;
+            turn.y += Math.signum(space) * Math.min(slant, Math.abs(space) / 2);
+        }
+    }
+
+    /**
+     * The position of a paired port is given by its partner, so it may be far away from where its edges arrive.
+     */
+    private static boolean runsAcrossOtherPorts(SidewaysExit exit) {
+        double x0 = exit.point(0).x;
+        double x1 = exit.point(1).x;
+        for (Port other : exit.port.getVertex().getPorts()) {
+            if (other == exit.port || other.getShape() == null
+                    || other.getShape().getYPosition() != exit.port.getShape().getYPosition()) {
+                continue;
+            }
+            double x = other.getShape().getBoundingBox().getCenterX();
+            if (x > Math.min(x0, x1) && x < Math.max(x0, x1)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The edge still turns sideways directly at its port, but only until it is between this port and the next one. From
+     * there it goes to the free position between the layers that creates the fewest crossings, and only there sideways to
+     * its old position.
+     */
+    private void routeAroundOtherPorts(SidewaysExit exit) {
+        double portX = exit.point(0).x;
+        Point2D.Double turn = exit.point(1);
+        double space = exit.point(2).y - turn.y;
+        double step = drawInfo.getEdgeDistanceVertical();
+        double halfPitch = (drawInfo.getPortWidth() + drawInfo.getPortSpacing()) / 2;
+        double preferredDistance = drawInfo.getDistanceBetweenLayers() / 2;
+        List<Line2D.Double> others = getEdgeSegmentsWithout(exit.path);
+
+        Point2D.Double best = null;
+        double bestCosts = Double.POSITIVE_INFINITY;
+        for (double x : new double[] { portX - halfPitch, portX + halfPitch }) {
+            for (double distance = step; distance < Math.abs(space) - step; distance += step) {
+                double y = turn.y + Math.signum(space) * distance;
+                if (isTooClose(x, turn.y, y, turn.x, others)) continue;
+                double costs = countCrossings(x, turn.y, y, turn.x, others)
+                        + Math.abs(distance - preferredDistance) / (1000 * preferredDistance);
+                if (costs < bestCosts) {
+                    bestCosts = costs;
+                    best = new Point2D.Double(x, y);
+                }
+            }
+        }
+        if (best == null) return;
+
+        List<Point2D.Double> bendPoints = exit.path.getBendPoints();
+        int index = exit.atStart ? 1 : bendPoints.size() - 1;
+        Point2D.Double backAtOldPosition = new Point2D.Double(turn.x, best.y);
+        turn.x = best.x;
+        bendPoints.addAll(index, exit.atStart ? Arrays.asList(best, backAtOldPosition)
+                : Arrays.asList(backAtOldPosition, best));
+    }
+
+    private List<Line2D.Double> getEdgeSegmentsWithout(Path excludedPath) {
+        List<Line2D.Double> segments = new ArrayList<>();
+        for (Edge edge : sugy.getGraph().getEdges()) {
+            for (Path path : edge.getPaths()) {
+                if (path == excludedPath) continue;
+                List<Point2D.Double> points = ((PolygonalPath) path).getTerminalAndBendPoints();
+                for (int i = 1; i < points.size(); i++) {
+                    segments.add(new Line2D.Double(points.get(i - 1), points.get(i)));
+                }
+            }
+        }
+        return segments;
+    }
+
+    /**
+     * Crossings of the vertical part at x from y0 to y1 and the horizontal part at y1 from there to x1.
+     */
+    private static int countCrossings(double x, double y0, double y1, double x1, List<Line2D.Double> others) {
+        Line2D.Double vertical = new Line2D.Double(x, y0, x, y1);
+        Line2D.Double horizontal = new Line2D.Double(x, y1, x1, y1);
+        return (int) others.stream().filter(vertical::intersectsLine).count()
+                + (int) others.stream().filter(horizontal::intersectsLine).count();
+    }
+
+    private boolean isTooClose(double x, double y0, double y1, double x1, List<Line2D.Double> others) {
+        double distance = drawInfo.getEdgeDistanceHorizontal() - 0.01;
+        double distanceVertical = drawInfo.getEdgeDistanceVertical() - 0.01;
+        for (Line2D.Double other : others) {
+            boolean parallelToVertical = other.x1 == other.x2 && Math.abs(other.x1 - x) < distance
+                    && Math.max(other.y1, other.y2) > Math.min(y0, y1) - distance
+                    && Math.min(other.y1, other.y2) < Math.max(y0, y1) + distance;
+            boolean parallelToHorizontal = other.y1 == other.y2 && Math.abs(other.y1 - y1) < distanceVertical
+                    && Math.max(other.x1, other.x2) > Math.min(x, x1) - distance
+                    && Math.min(other.x1, other.x2) < Math.max(x, x1) + distance;
+            if (parallelToVertical || parallelToHorizontal) return true;
+        }
+        return false;
+    }
+
+    /**
+     * End of a path that turns sideways directly at its port; its points are numbered from there.
+     */
+    private static class SidewaysExit {
+        private final Port port;
+        private final PolygonalPath path;
+        private final boolean atStart;
+
+        private SidewaysExit(Port port, PolygonalPath path, boolean atStart) {
+            this.port = port;
+            this.path = path;
+            this.atStart = atStart;
+        }
+
+        private int size() {
+            return path.getBendPoints().size() + 2;
+        }
+
+        private Point2D.Double point(int index) {
+            List<Point2D.Double> points = path.getTerminalAndBendPoints();
+            return points.get(atStart ? index : points.size() - 1 - index);
+        }
+    }
+
+    private boolean hasStraightEdge(Port port) {
+        return port.getEdges().stream().flatMap(edge -> edge.getPaths().stream())
+                .allMatch(path -> ((PolygonalPath) path).getBendPoints().stream()
+                        .allMatch(p -> p.x == ((PolygonalPath) path).getStartPoint().x));
+    }
+
     private void restorePortsWithMultipleEdges(Port origPort, List<Port> portsWithMultipleEdgesToBeRestoredLater) {
         List<Port> replacePorts = sugy.getMultipleEdgePort2replacePorts().get(origPort);
         Vertex vertex = replacePorts.iterator().next().getVertex();
@@ -592,7 +785,12 @@ public class DrawingPreparation {
         else {
             replacePorts.sort(Comparator.comparing(p -> p.getShape().getXPosition()));
             //pick the shape of the (left) middle one
-            origPort.setShape(replacePorts.get((replacePorts.size() - 1) / 2).getShape().clone());
+            Port representative = replacePorts.get((replacePorts.size() - 1) / 2);
+            if (sugy.getOptions().isMultiEdgePortsFromOnePoint() && replacePorts.size() == 2) {
+                //prefer an edge that is a vertical line, so it stays one
+                representative = replacePorts.stream().filter(this::hasStraightEdge).findFirst().orElse(representative);
+            }
+            origPort.setShape(representative.getShape().clone());
         }
         //re-hang edges
         //find target point
@@ -637,7 +835,15 @@ public class DrawingPreparation {
                         newForeLastPoint.x = pointAtPort.x;
                         newForeLastPoint.y = pointAtPort.y + (diableShifting ? 0.75 : 1.0) *
                                 drawInfo.getEdgeDistanceVertical() * (foreLastPoint.y > pointAtPort.y ? 1.0 : -1.0);
-                        if (pointAtPort == startPoint) {
+                        if (sugy.getOptions().isMultiEdgePortsFromOnePoint()) {
+                            //go vertically up to the port and then horizontally to the point where all its edges begin
+                            List<Point2D.Double> bendPoints = ((PolygonalPath) path).getBendPoints();
+                            bendPoints.add(pointAtPort == startPoint ? 0 : bendPoints.size(),
+                                    new Point2D.Double(pointAtPort.x, targetPoint.y));
+                            pointAtPort.setLocation(targetPoint);
+                            sidewaysExits.add(new SidewaysExit(origPort, (PolygonalPath) path, pointAtPort == startPoint));
+                        }
+                        else if (pointAtPort == startPoint) {
                             ((PolygonalPath) path).getBendPoints().add(0, newForeLastPoint);
                             startPoint.setLocation(targetPoint);
                         }
@@ -1135,6 +1341,13 @@ public class DrawingPreparation {
                             drawInfo.computePortWidth(port) + Math.max(0, -drawInfo.getHorizontalPortLabelOffset()))
                                     + delta);
                 }
+            }
+            //edges turning sideways at a port have to stay within the width of the vertex
+            for (SidewaysExit exit : sidewaysExits) {
+                if (!node.getPorts().contains(exit.port)) continue;
+                double x = exit.point(1).x;
+                maxL = Math.min(maxL, x - drawInfo.getPortWidth() / 2 - delta);
+                minR = Math.max(minR, x + drawInfo.getPortWidth() / 2 + delta);
             }
             return this;
         }

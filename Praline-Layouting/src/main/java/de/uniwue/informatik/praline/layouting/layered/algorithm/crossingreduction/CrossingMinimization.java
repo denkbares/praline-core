@@ -732,8 +732,40 @@ public class CrossingMinimization {
 
         //now sort port groups recursively
         nodesOfVertex.clear();
+        if (sugy.getOptions().isSweepWithGroups()) {
+            sortRecursively(nodesOfVertex, getPresent(vertex.getPortCompositions(), pc2BarycenterAndSortingNodes), true,
+                    pc2BarycenterAndSortingNodes);
+            return;
+        }
         sortRecursively(nodesOfVertex, new ArrayList<>(topSide ? originalOrders.getTopPortOrder().get(vertex) :
                 originalOrders.getBottomPortOrder().get(vertex)), pc2BarycenterAndSortingNodes);
+    }
+
+    private static List<PortComposition> getPresent(List<PortComposition> portCompositions,
+                                 Map<PortComposition, Pair<Double, List<SortingNode>>> pc2BarycenterAndSortingNodes) {
+        return portCompositions.stream().filter(pc2BarycenterAndSortingNodes::containsKey).collect(Collectors.toList());
+    }
+
+    /**
+     * In contrast to the variant below, port groups are kept together and ordered port groups keep their order. Thus the
+     * barycenters of the next layer are computed from positions that the ports can really have.
+     */
+    private void sortRecursively(List<SortingNode> appendList, List<PortComposition> portCompositions, boolean sort,
+                                 Map<PortComposition, Pair<Double, List<SortingNode>>> pc2BarycenterAndSortingNodes) {
+        if (sort) {
+            portCompositions.sort(Comparator.comparingDouble(v -> pc2BarycenterAndSortingNodes.get(v).getFirst() /
+                    (double) pc2BarycenterAndSortingNodes.get(v).getSecond().size()));
+        }
+        for (PortComposition portComposition : portCompositions) {
+            if (portComposition instanceof Port) {
+                appendList.add(pc2BarycenterAndSortingNodes.get(portComposition).getSecond().get(0));
+            }
+            else if (portComposition instanceof PortGroup) {
+                PortGroup portGroup = (PortGroup) portComposition;
+                sortRecursively(appendList, getPresent(portGroup.getPortCompositions(), pc2BarycenterAndSortingNodes),
+                        !portGroup.isOrdered(), pc2BarycenterAndSortingNodes);
+            }
+        }
     }
 
     private void sortRecursively(List<SortingNode> appendList, List<PortComposition> portCompositions,

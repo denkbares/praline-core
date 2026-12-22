@@ -120,6 +120,13 @@ public class GraphPreprocessor {
                 //if all ports of this port group are involved, we do not need to create a new group;
                 // for checking this, we can ignore ports without edges
                 if (!portsAreTheSameOrEmptyPorts(portGroup, portCompositions)) {
+                    int position = portGroup.getPortCompositions().size();
+                    if (sugy.getOptions().isKeepPortOrder() && portGroup.isOrdered()) {
+                        position = portCompositions.stream()
+                                .mapToInt(p -> portGroup.getPortCompositions().indexOf(p)).min().orElse(position);
+                        //a bundle that is interrupted by other ports cannot be grouped without breaking the given order
+                        if (!isContiguous(portGroup, portCompositions, position)) continue;
+                    }
                     //sort the ports of the edge bundles in case the parent port group is ordered
                     if (portGroup.isOrdered()) {
                         portCompositions.sort(Comparator.comparingInt(p -> portGroup.getPortCompositions().indexOf(p)));
@@ -129,7 +136,7 @@ public class GraphPreprocessor {
                         //if not port group add it directly to the vertex
                         vertex.addPortComposition(portGroupForEdgeBundle);
                     } else {
-                        portGroup.addPortComposition(portGroupForEdgeBundle);
+                        portGroup.addPortComposition(position, portGroupForEdgeBundle);
                     }
                     PortUtils.movePortCompositionsToPortGroup(portCompositions, portGroupForEdgeBundle);
                     sugy.getDummyPortGroupsForEdgeBundles().add(portGroupForEdgeBundle);
@@ -140,6 +147,12 @@ public class GraphPreprocessor {
         for (EdgeBundle containedEdgeBundle : edgeBundle.getContainedEdgeBundles()) {
             handleEdgeBundle(containedEdgeBundle);
         }
+    }
+
+    private static boolean isContiguous(PortGroup portGroup, List<PortComposition> members, int start) {
+        List<PortComposition> all = portGroup.getPortCompositions();
+        return start + members.size() <= all.size()
+                && members.containsAll(all.subList(start, start + members.size()));
     }
 
     private boolean portsAreTheSameOrEmptyPorts(PortGroup portGroup, List<PortComposition> portCompositions) {
@@ -460,8 +473,14 @@ public class GraphPreprocessor {
                 node.addPortComposition(portGroup);
                 node.removePortComposition(port);
             } else {
-                port.getPortGroup().addPortComposition(portGroup);
-                port.getPortGroup().removePortComposition(port);
+                PortGroup parentGroup = port.getPortGroup();
+                if (sugy.getOptions().isKeepPortOrder()) {
+                    //take over the position of the replaced port, otherwise the order of an ordered group is destroyed
+                    parentGroup.addPortComposition(parentGroup.getPortCompositions().indexOf(port), portGroup);
+                } else {
+                    parentGroup.addPortComposition(portGroup);
+                }
+                parentGroup.removePortComposition(port);
                 node.removePortComposition(port);
             }
             // remove all portPairings to this Port

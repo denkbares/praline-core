@@ -9,6 +9,7 @@ import de.uniwue.informatik.praline.io.output.util.DrawingUtils;
 import de.uniwue.informatik.praline.layouting.PralineLayouter;
 import de.uniwue.informatik.praline.layouting.layered.algorithm.crossingreduction.CrossingMinimization;
 import de.uniwue.informatik.praline.layouting.layered.algorithm.crossingreduction.CrossingMinimizationMethod;
+import de.uniwue.informatik.praline.layouting.layered.algorithm.crossingreduction.CrossingCounter;
 import de.uniwue.informatik.praline.layouting.layered.algorithm.crossingreduction.HandlingDeadEnds;
 import de.uniwue.informatik.praline.layouting.layered.algorithm.cyclebreaking.CycleBreaker;
 import de.uniwue.informatik.praline.layouting.layered.algorithm.cyclebreaking.CycleBreakingMethod;
@@ -102,6 +103,7 @@ public class SugiyamaLayouter implements PralineLayouter {
     private boolean useFDLayoutForInitialNodeOrder;
     private DirectionAssignment da;
     private CycleBreaker cb;
+    private SugiyamaOptions options = new SugiyamaOptions();
 
     public SugiyamaLayouter(Graph graph) {
         this(graph, new DrawingInformation());
@@ -109,6 +111,20 @@ public class SugiyamaLayouter implements PralineLayouter {
 
     public SugiyamaLayouter(Graph graph, DrawingInformation drawInfo) {
         this(graph, drawInfo, false);
+    }
+
+    /**
+     * Has to be set before the layout is computed.
+     */
+    public void setOptions(SugiyamaOptions options) {
+        this.options = options;
+        if (componentLayouters != null) {
+            componentLayouters.forEach(componentLayouter -> componentLayouter.setOptions(options));
+        }
+    }
+
+    public SugiyamaOptions getOptions() {
+        return options;
     }
 
     private SugiyamaLayouter(Graph graph, DrawingInformation drawInfo, boolean isSingleComponent) {
@@ -413,9 +429,28 @@ public class SugiyamaLayouter implements PralineLayouter {
                 this.dummyEdge2RealEdge.put(edge, dummyNodeData.getDummyEdge2RealEdge().get(edge));
             }
             CrossingMinimization cm2 = new CrossingMinimization(this);
-            orders = cm2.layerSweepWithBarycenterHeuristic(cmMethod, orders, false,
-                    movePortsAdjToTurningDummiesToTheOutside, placeTurningDummiesNextToTheirVertex, true,
-                    handlingDeadEnds);
+            SortingOrder start = orders;
+            orders = null;
+            int bestCrossings = Integer.MAX_VALUE;
+            for (int i = 0; i < options.getFinalIterations(); i++) {
+                if (i > 0 && options.isTimeLimitReached()) break;
+                //the first run starts with the order of the first phase, the others start with the best order so far or,
+                // each second time, with a random order
+                SortingOrder candidate = cm2.layerSweepWithBarycenterHeuristic(cmMethod,
+                        i % 2 == 0 ? start : orders, i > 0 && i % 2 == 0,
+                        movePortsAdjToTurningDummiesToTheOutside, placeTurningDummiesNextToTheirVertex, true,
+                        handlingDeadEnds);
+                if (options.getFinalIterations() == 1) {
+                    orders = candidate;
+                    break;
+                }
+                int count = CrossingCounter.countAllCrossings(this, candidate);
+                if (count < bestCrossings) {
+                    bestCrossings = count;
+                    orders = candidate;
+                }
+                if (bestCrossings == 0) break;
+            }
         }
         else {
             for (SugiyamaLayouter componentLayouter : componentLayouters) {

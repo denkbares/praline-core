@@ -14,6 +14,9 @@ import java.util.*;
 
 public class EdgeRouting {
 
+    private static final double DUMMY_LAYER_DISTANCE_FACTOR = 1.0 / 3.0;
+    private static final double POINT_HEIGHT = 6;
+
     private SugiyamaLayouter sugy;
     private DrawingInformation drawInfo;
     private SortingOrder sortingOrder;
@@ -43,12 +46,17 @@ public class EdgeRouting {
         //todo handle top and bottom most dummy layers
         for (int rank = -1; rank < sortingOrder.getNodeOrder().size(); rank++) {
 
+            double distanceBelow = drawInfo.getDistanceBetweenLayers() / 2;
+            if (sugy.getOptions().isCompactHeight() && rank >= 0 && consistsOfDummiesOnly(sortingOrder.getNodeOrder().get(rank))) {
+                distanceBelow *= DUMMY_LAYER_DISTANCE_FACTOR;
+            }
+
             double level0 = -1; // reference value for calculating the positions of the horizontal edge parts
             if (0 <= rank && rank < sortingOrder.getNodeOrder().size()) {
                 for (Vertex node : sortingOrder.getNodeOrder().get(rank)) {
                     if (!sortingOrder.getTopPortOrder().get(node).isEmpty()) {
                         level0 = sortingOrder.getTopPortOrder().get(node).get(0).getShape().getYPosition() +
-                                drawInfo.getPortHeight() + (drawInfo.getDistanceBetweenLayers() / 2);
+                                drawInfo.getPortHeight() + distanceBelow;
                         break;
                     }
                 }
@@ -92,14 +100,45 @@ public class EdgeRouting {
             int maxLevel = placeEdgesFinally(edgeToLevelTop, outlineContourTop, maxLRLevel, edgeToLevel, outlineContourBottom);
 
             // shift everything up to get enough space for orthogonal edges
+            double yOfNextLayer = rank + 1 < sortingOrder.getNodeOrder().size() ?
+                    getYOfBottomPorts(sortingOrder.getNodeOrder().get(rank + 1)) : Double.NaN;
+            if (sugy.getOptions().isCompactHeight() && level0 >= 0 && !Double.isNaN(yOfNextLayer)) {
+                double distanceAbove = drawInfo.getDistanceBetweenLayers() / 2;
+                if (consistsOfDummiesOnly(sortingOrder.getNodeOrder().get(rank + 1))) {
+                    distanceAbove *= DUMMY_LAYER_DISTANCE_FACTOR;
+                }
+                shiftUpValue = level0 + distanceAbove + drawInfo.getPortHeight() - yOfNextLayer;
+            }
             shiftUpValue += (drawInfo.getEdgeDistanceVertical() * maxLevel);
             if (!conflicts.isEmpty()) shiftUpValue += drawInfo.getEdgeDistanceVertical();
-            if (shiftUpValue > 0 && rank < sugy.getMaxRank()) {
+            if ((sugy.getOptions().isCompactHeight() || shiftUpValue > 0) && rank < sugy.getMaxRank()) {
                 shiftUp(shiftUpValue, (rank + 1));
             }
 
             createBendpoints(conflicts, edgeToLevel, maxLevel, level0);
         }
+    }
+
+    private boolean consistsOfDummiesOnly(List<Vertex> layer) {
+        return !layer.isEmpty() && layer.stream().allMatch(node -> sugy.isDummy(node) || isPoint(node));
+    }
+
+    /**
+     * a vertex like a splice, that is just a point where edges meet and that has no label needing space
+     */
+    private boolean isPoint(Vertex node) {
+        return !sugy.getPlugs().containsKey(node) && !sugy.getVertexGroups().containsKey(node)
+                && node.getVertexGroup() == null && node.getLabelManager().getMainLabel() == null
+                && node.getShape() instanceof Rectangle && ((Rectangle) node.getShape()).getHeight() <= POINT_HEIGHT;
+    }
+
+    private double getYOfBottomPorts(List<Vertex> layer) {
+        for (Vertex node : layer) {
+            for (Port port : sortingOrder.getBottomPortOrder().get(node)) {
+                return port.getShape().getYPosition();
+            }
+        }
+        return Double.NaN;
     }
 
     private void removeDummyLayer(int currentRankOfDummyLayer) {
@@ -610,7 +649,8 @@ public class EdgeRouting {
                 bendPoints.add(new Point2D.Double(end.getShape().getXPosition(), location));
                 bendPoints.add(new Point2D.Double(end.getShape().getXPosition(), end.getShape().getYPosition()));
             } else {
-                double location2 = start.getShape().getYPosition() + (drawInfo.getDistanceBetweenLayers() / 2) + (drawInfo.getEdgeDistanceVertical() * (maxLevel + 1));
+                // one level above all others, so it has the full distance to them
+                double location2 = level0 + (drawInfo.getEdgeDistanceVertical() * (maxLevel + 1));
                 bendPoints.add(new Point2D.Double(start.getShape().getXPosition(), start.getShape().getYPosition()));
                 bendPoints.add(new Point2D.Double(start.getShape().getXPosition(), location));
                 bendPoints.add(new Point2D.Double(end.getShape().getXPosition() + (drawInfo.getEdgeDistanceVertical() / 2), location));

@@ -29,6 +29,8 @@ public class DummyNodeCreation {
     private List<Pair<Edge, Collection<Port>>> layerInternalEdgesTakenOut;
     //when we move a port temporary to the other side, save old location of that port
     private Map<Port, PortGroup> oldContainerCorrectSide;
+    //members of the old locations in their original order, needed to restore ordered port groups
+    private final Map<PortGroup, List<PortComposition>> oldContainerMembers = new LinkedHashMap<>();
     private PortSideAssignment psaInternal;
 
     public DummyNodeCreation(SugiyamaLayouter sugy) {
@@ -64,7 +66,7 @@ public class DummyNodeCreation {
                     }
                     //check if edge points upwards -> if yes move it
                     else if (sugy.getStartNode(edge).equals(node)) {
-                        oldContainerCorrectSide.put(bottomPort, bottomPort.getPortGroup());
+                        rememberContainer(bottomPort);
                         wrongBottomPorts.add(bottomPort);
                     }
                 }
@@ -79,7 +81,7 @@ public class DummyNodeCreation {
                     }
                     //check if edge points downwards -> if yes move it
                     else if (!sugy.getStartNode(edge).equals(node)) {
-                        oldContainerCorrectSide.put(topPort, topPort.getPortGroup());
+                        rememberContainer(topPort);
                         wrongTopPorts.add(topPort);
                     }
                 }
@@ -104,6 +106,7 @@ public class DummyNodeCreation {
         for (PortGroup wrongTop : this.allWrongTop) {
             removePortGroupForWrongSidePorts(wrongTop, true);
         }
+        if (sugy.getOptions().isKeepPortOrder()) restoreMemberOrder();
         //re-add edges that stay on the same layer which we have taken out before
         for (Pair<Edge, Collection<Port>> edgeData : this.layerInternalEdgesTakenOut) {
             Edge edge = edgeData.getFirst();
@@ -114,6 +117,25 @@ public class DummyNodeCreation {
         this.allWrongBottom.clear();
         this.allWrongTop.clear();
         this.oldContainerCorrectSide.clear();
+        this.oldContainerMembers.clear();
+    }
+
+    private void rememberContainer(Port port) {
+        PortGroup container = port.getPortGroup();
+        oldContainerCorrectSide.put(port, container);
+        if (container != null) {
+            oldContainerMembers.computeIfAbsent(container, c -> new ArrayList<>(c.getPortCompositions()));
+        }
+    }
+
+    private void restoreMemberOrder() {
+        oldContainerMembers.forEach((container, members) -> {
+            for (PortComposition member : members) {
+                if (member.getPortGroup() != container) continue;
+                container.removePortComposition(member);
+                container.addPortComposition(member);
+            }
+        });
     }
 
     public void createDummyNodesForEdges() {

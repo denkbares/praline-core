@@ -19,6 +19,9 @@ import java.util.*;
 
 public class NodePlacement {
 
+    private static final int WEIGHT_MANDATORY = 100_000;
+    private static final int WEIGHT_SEGMENT = 1_000;
+
     private SugiyamaLayouter sugy;
     private DrawingInformation drawInfo;
     private List<List<PortValues>> structure;
@@ -563,6 +566,10 @@ public class NodePlacement {
             determineLengthOfLongEdges(lengthOfLongEdge);
         }
 
+        if (sugy.getOptions().isAlignMaxStraight()) {
+            return findAlignmentsWithMaximumWeight(lengthOfLongEdge);
+        }
+
         List<LinkedList<Pair<PortValues>>> stacksOfAlignments = new ArrayList<>(structure.size() - 1);
 
         for (int layer = 0; layer < (structure.size() - 1); layer++) {
@@ -572,6 +579,111 @@ public class NodePlacement {
             stacksOfAlignments.add(layerAlignments);
         }
         return stacksOfAlignments;
+    }
+
+    /**
+     * For each pair of neighboring layers, determines the set of pairwise non-crossing edge parts that saves most bends.
+     * As long as vertices may be stretched arbitrarily, all of them can be drawn as vertical lines at the same time.
+     */
+    private List<LinkedList<Pair<PortValues>>> findAlignmentsWithMaximumWeight(Map<Edge, Integer> lengthOfLongEdge) {
+        //dummy layers are removed later on and then the two parts of an edge passing such a layer become one part, which
+        // is only straight if both parts are aligned. So parts whose other half is not aligned are given up again.
+        Set<Port> useless = new LinkedHashSet<>();
+        List<LinkedList<Pair<PortValues>>> alignments = null;
+        for (int run = 0; run < 5; run++) {
+            alignments = new ArrayList<>(structure.size() - 1);
+            Set<Port> aligned = new LinkedHashSet<>();
+            for (int layer = 0; layer < structure.size() - 1; layer++) {
+                LinkedList<Pair<PortValues>> layerAlignments =
+                        findLayerAlignmentsWithMaximumWeight(layer, lengthOfLongEdge, useless);
+                for (Pair<PortValues> pair : layerAlignments) {
+                    if (layer % 2 == 1) {
+                        aligned.add(pair.getFirst().getPort());
+                        aligned.add(pair.getSecond().getPort());
+                    }
+                }
+                alignments.add(layerAlignments);
+            }
+            boolean changed = false;
+            for (List<Vertex> nodes : sortingOrder.getNodeOrder()) {
+                if (!isLayerRemovedLater(nodes)) continue;
+                for (Vertex node : nodes) {
+                    if (!sugy.isDummyNodeOfLongEdge(node) || node.getPorts().size() != 2) continue;
+                    Iterator<Port> ports = node.getPorts().iterator();
+                    Port port0 = ports.next();
+                    Port port1 = ports.next();
+                    if (aligned.contains(port0) != aligned.contains(port1)) {
+                        changed |= useless.add(port0);
+                        changed |= useless.add(port1);
+                    }
+                }
+            }
+            if (!changed) break;
+        }
+        return alignments;
+    }
+
+    private boolean isLayerRemovedLater(List<Vertex> nodes) {
+        return nodes.stream().anyMatch(node -> sugy.isDummyTurningNode(node) || sugy.isDummyNodeOfSelfLoop(node));
+    }
+
+    private LinkedList<Pair<PortValues>> findLayerAlignmentsWithMaximumWeight(
+            int layer, Map<Edge, Integer> lengthOfLongEdge, Set<Port> useless) {
+        List<Pair<PortValues>> candidates = new ArrayList<>();
+        for (PortValues port0 : structure.get(layer)) {
+            for (Edge edge : port0.getPort().getEdges()) {
+                PortValues port1 = port2portValues.get(PortUtils.getOtherEndPoint(edge, port0.getPort()));
+                if (port1.getLayer() == (layer + 1)) {
+                    candidates.add(new Pair<>(port0, port1));
+                }
+            }
+        }
+        //heaviest strictly increasing subsequence
+        int n = candidates.size();
+        long[] best = new long[n];
+        int[] previous = new int[n];
+        int last = -1;
+        for (int i = 0; i < n; i++) {
+            Pair<PortValues> candidate = candidates.get(i);
+            previous[i] = -1;
+            for (int j = 0; j < i; j++) {
+                if (candidates.get(j).getFirst().getPosition() < candidate.getFirst().getPosition()
+                        && candidates.get(j).getSecond().getPosition() < candidate.getSecond().getPosition()
+                        && best[j] > best[i]) {
+                    best[i] = best[j];
+                    previous[i] = j;
+                }
+            }
+            best[i] += getAlignmentWeight(candidate, layer, lengthOfLongEdge, useless);
+            if (last < 0 || best[i] > best[last]) last = i;
+        }
+        //the order must be from right to left as for the other methods
+        LinkedList<Pair<PortValues>> alignments = new LinkedList<>();
+        for (int i = last; i >= 0; i = previous[i]) {
+            alignments.add(candidates.get(i));
+        }
+        return alignments;
+    }
+
+    private int getAlignmentWeight(Pair<PortValues> pair, int layer, Map<Edge, Integer> lengthOfLongEdge,
+                                   Set<Port> useless) {
+        //inside of a vertex: sides of the vertex, port pairings, and long edges passing by
+        if (layer % 2 == 0) return WEIGHT_MANDATORY;
+        Port port0 = pair.getFirst().getPort();
+        Port port1 = pair.getSecond().getPort();
+        //edges at turning dummies get their bends anyway
+        for (Port port : Arrays.asList(port0, port1)) {
+            Vertex vertex = port.getVertex();
+            if (sugy.isDummyTurningNode(vertex) || sugy.isDummyNodeOfSelfLoop(vertex)) return 1;
+        }
+        if (useless.contains(port0) || useless.contains(port1)) return 1;
+        int length = Math.max(getLength(port0, lengthOfLongEdge), getLength(port1, lengthOfLongEdge));
+        return WEIGHT_SEGMENT + Math.min(length, 20);
+    }
+
+    private int getLength(Port port, Map<Edge, Integer> lengthOfLongEdge) {
+        Edge edge = sugy.getOriginalEdgeExceptForHyperE(port.getVertex());
+        return edge == null ? 0 : lengthOfLongEdge.getOrDefault(edge, 0);
     }
 
     /**
