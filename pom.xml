@@ -22,10 +22,15 @@
     <packaging>pom</packaging>
 
     <distributionManagement>
+        <snapshotRepository>
+            <id>des-snapshots-public</id>
+            <name>denkbares Public Snapshots Repository</name>
+            <url>https://repo.denkbares.com/snapshots-public/</url>
+        </snapshotRepository>
         <repository>
-            <id>praline</id>
-            <name>praline-repo</name>
-            <url>${env.MAVEN_REPO_URL}/praline</url>
+            <id>des-releases-public</id>
+            <name>denkbares Public Releases Repository</name>
+            <url>https://repo.denkbares.com/releases-public/</url>
         </repository>
     </distributionManagement>
 
