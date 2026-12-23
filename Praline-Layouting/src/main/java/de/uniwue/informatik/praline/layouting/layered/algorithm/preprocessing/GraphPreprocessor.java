@@ -219,9 +219,6 @@ public class GraphPreprocessor {
                 if (edge.getPorts().isEmpty()) {
                     System.out.println("Warning! Edge " + edge + " has no endpoints.");
                 }
-                else if (edge.getPorts().size() == 1) {
-                    System.out.println("Warning! Edge " + edge + " has only one endpoint.");
-                }
                 while (edge.getPorts().size() < 2) {
                     Vertex dummyNode = new Vertex();
                     sugy.getGraph().addVertex(dummyNode);

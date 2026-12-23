@@ -1114,14 +1114,6 @@ public class CrossingMinimization {
                         if (!allPortPairingsSeparated) {
                             System.out.println("Warning! No valid arrangement of port pairings found for plug " + node + ".");
                         }
-                        //check port groups
-                        List<Port> allPortsCombined = new ArrayList<>(currentBPortOrder.get(node));
-                        allPortsCombined.addAll(currentTPortOrder.get(node));
-                        if (!PortUtils.arrangmentOfPortsIsValidAccordingToPortGroups(allPortsCombined, node.getPortCompositions())) {
-                            System.out.println("Warning! Constraints due to port groups " +
-                                    "not completely fulfilled (possibly because of conflicts with port pairings) at plug "
-                                    + node + ".");
-                        }
                     }
                 }
             }
