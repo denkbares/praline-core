@@ -584,8 +584,10 @@ public class DrawingPreparation {
 
             List<Line2D.Double> others = getEdgeSegmentsWithout(exit.path);
             int crossings = countCrossings(turn.x, turn.y, nextTurn.y, afterwards.x, others);
+            List<Point2D.Double> branches = getBranches(exit, turn, nextTurn, afterwards);
             for (double x : candidates) {
-                if (isTooClose(x, turn.y, nextTurn.y, afterwards.x, others)
+                if (cutsOffBranch(x, nextTurn, afterwards, branches)
+                        || isTooClose(x, turn.y, nextTurn.y, afterwards.x, others)
                         || countCrossings(x, turn.y, nextTurn.y, afterwards.x, others) > crossings) {
                     continue;
                 }
@@ -597,6 +599,35 @@ public class DrawingPreparation {
                 break;
             }
         }
+    }
+
+    /**
+     * The ends of the other paths of a hyperedge that are attached to the vertical or horizontal part of this path.
+     */
+    private static List<Point2D.Double> getBranches(SidewaysExit exit, Point2D.Double turn, Point2D.Double nextTurn,
+                                                    Point2D.Double afterwards) {
+        Line2D.Double vertical = new Line2D.Double(turn, nextTurn);
+        Line2D.Double horizontal = new Line2D.Double(nextTurn, afterwards);
+        List<Point2D.Double> branches = new ArrayList<>();
+        for (Edge edge : exit.port.getEdges()) {
+            if (!edge.getPaths().contains(exit.path)) continue;
+            for (Path path : edge.getPaths()) {
+                if (path == exit.path) continue;
+                for (Point2D.Double end : Arrays.asList(((PolygonalPath) path).getStartPoint(), ((PolygonalPath) path).getEndPoint())) {
+                    if (vertical.ptSegDist(end) < 0.01 || horizontal.ptSegDist(end) < 0.01) branches.add(end);
+                }
+            }
+        }
+        return branches;
+    }
+
+    /**
+     * Whether a branch would not be connected any longer, if the vertical part is moved to x.
+     */
+    private static boolean cutsOffBranch(double x, Point2D.Double nextTurn, Point2D.Double afterwards,
+                                         List<Point2D.Double> branches) {
+        Line2D.Double horizontal = new Line2D.Double(x, nextTurn.y, afterwards.x, afterwards.y);
+        return branches.stream().anyMatch(branch -> horizontal.ptSegDist(branch) >= 0.01);
     }
 
     /**
