@@ -35,14 +35,10 @@ public class PortUtils {
      *      some other endpoint (not being port) of this edge or null if there is no other endpoint
      */
     public static Port getOtherEndPoint(Edge edge, Port port) {
-        Collection<Port> otherEndPoints = getOtherEndPoints(edge, port);
-        if (otherEndPoints.contains(port)) {
-            otherEndPoints.remove(port);
+        for (Port otherPort : edge.getPorts()) {
+            if (!otherPort.equals(port)) return otherPort;
         }
-        if (otherEndPoints.isEmpty()) {
-            return null;
-        }
-        return otherEndPoints.iterator().next();
+        return null;
     }
 
     /**

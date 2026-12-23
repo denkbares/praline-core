@@ -221,26 +221,22 @@ public class CrossingMinimization {
     }
 
     private void findEdgesBetweenLayers(List<SortingNode> lowerTopLayer, List<SortingNode> upperBottomLayer) {
+        //each port or vertex is represented by at most one sorting node per layer
+        Map<Object, SortingNode> lowerNodes = new HashMap<>();
+        for (SortingNode lowerNode : lowerTopLayer) {
+            lowerNodes.put(lowerNode.getStoredObject(), lowerNode);
+        }
         for (SortingNode upperNode : upperBottomLayer) {
-            Collection<Edge> edgesUpperNode = getIncidentEdges(upperNode);
-
-            for (Edge edge : edgesUpperNode) {
-                Port port0 = edge.getPorts().get(0);
-                Port port1 = edge.getPorts().get(1);
-                Vertex vertex0 = port0.getVertex();
-                Vertex vertex1 = port1.getVertex();
-                for (SortingNode lowerNode : lowerTopLayer) {
-                    if (lowerNode.representsPort()) {
-                        if (lowerNode.getPort().equals(port0) || lowerNode.getPort().equals(port1)) {
-                            upperNode.getNeighborsBelow().add(lowerNode);
-                            lowerNode.getNeighborsAbove().add(upperNode);
-                        }
-                    }
-                    else {
-                        if (lowerNode.getVertex().equals(vertex0) || lowerNode.getVertex().equals(vertex1)) {
-                            upperNode.getNeighborsBelow().add(lowerNode);
-                            lowerNode.getNeighborsAbove().add(upperNode);
-                        }
+            for (Edge edge : getIncidentEdges(upperNode)) {
+                //only one of both ends can be part of the lower layer
+                for (int i = 0; i < 2; i++) {
+                    Port port = edge.getPorts().get(i);
+                    SortingNode lowerNode = lowerNodes.get(port);
+                    if (lowerNode == null) lowerNode = lowerNodes.get(port.getVertex());
+                    if (lowerNode != null) {
+                        upperNode.getNeighborsBelow().add(lowerNode);
+                        lowerNode.getNeighborsAbove().add(upperNode);
+                        break;
                     }
                 }
             }
@@ -1664,61 +1660,69 @@ public class CrossingMinimization {
     private List<Port> orderPortsConstraintToPortGroups(List<Port> idealPortOrder,
                                                         Collection<PortComposition> constrainingPortCompositions,
                                                         boolean reSortPortCompositions) {
-        //find all ports of the port compositions and order ports of contained port compositions recursively
-        //if we have a port group with fixed order, we set reSortPortCompositions to false
-        LinkedHashMap<PortComposition, List<Port>> portComposition2ports = new LinkedHashMap<>();
-        for (PortComposition portComposition : constrainingPortCompositions) {
-            Set<Port> portsOfThisPC = new LinkedHashSet<>(PortUtils.getPortsRecursively(portComposition));
-            List<Port> portsOfThisPcCorrectSideInOrder = new ArrayList<>(portsOfThisPC.size());
-            //keep only the ports on the correct side and in correct order
-            for (Port port : idealPortOrder) {
-                if (portsOfThisPC.contains(port)) {
-                    portsOfThisPcCorrectSideInOrder.add(port);
-                }
-            }
-            //find and save barycenter of pc
-            if (portComposition instanceof PortGroup) {
-                //order ports of this port group recursively
-                portsOfThisPcCorrectSideInOrder = orderPortsConstraintToPortGroups(portsOfThisPcCorrectSideInOrder,
-                        ((PortGroup) portComposition).getPortCompositions(),
-                        !((PortGroup) portComposition).isOrdered());
-            }
-            //save list that is recursively correctly sorted
-            portComposition2ports.put(portComposition, portsOfThisPcCorrectSideInOrder);
+        Map<Port, Integer> positions = new HashMap<>();
+        for (int i = 0; i < idealPortOrder.size(); i++) {
+            positions.put(idealPortOrder.get(i), i);
         }
 
-        //re-sort port compositions as blocks (if we are allowed to -- it may be forbidden because we are in a port
-        // group with fixed order right now)
-        List<PortComposition> portCompositions = new ArrayList<>(constrainingPortCompositions);
-        if (reSortPortCompositions) {
-            //compute the barycenters of the currently considered port compositions
-            LinkedHashMap<PortComposition, Double> portComposition2portBarycenter = new LinkedHashMap<>();
-            for (PortComposition portComposition : constrainingPortCompositions) {
-                List<Port> portsOfThisPcCorrectSideInOrder = portComposition2ports.get(portComposition);
-                //find and save barycenter of pc
-                if (portComposition instanceof PortGroup) {
-                    //compute barycenter of this port group
-                    int barycenterSum = 0;
-                    int portCount = 0;
-                    for (Port port : portsOfThisPcCorrectSideInOrder) {
-                        barycenterSum += idealPortOrder.indexOf(port);
-                        ++portCount;
-                    }
-                    portComposition2portBarycenter.put(portComposition, (double) barycenterSum / (double) portCount);
-                } else if (portComposition instanceof Port) {
-                    portComposition2portBarycenter.put(portComposition,
-                            (double) idealPortOrder.indexOf(portComposition));
-                }
+        //find all ports of the port compositions and order ports of contained port compositions recursively
+        //if we have a port group with fixed order, we set reSortPortCompositions to false
+        List<OrderedPorts> orderedCompositions = new ArrayList<>(constrainingPortCompositions.size());
+        for (PortComposition portComposition : constrainingPortCompositions) {
+            if (portComposition instanceof Port) {
+                Integer position = positions.get(portComposition);
+                orderedCompositions.add(position == null ? new OrderedPorts(Collections.emptyList(), -1) :
+                        new OrderedPorts(Collections.singletonList((Port) portComposition), position));
             }
-            //order by barycenter
-            portCompositions.sort(Comparator.comparingDouble(portComposition2portBarycenter::get));
+            else if (portComposition instanceof PortGroup) {
+                PortGroup portGroup = (PortGroup) portComposition;
+                //keep only the ports on the correct side
+                List<Port> portsOfThisPC = new ArrayList<>();
+                int barycenterSum = 0;
+                for (Port port : PortUtils.getPortsRecursively(portGroup)) {
+                    Integer position = positions.get(port);
+                    if (position == null) continue;
+                    portsOfThisPC.add(port);
+                    barycenterSum += position;
+                }
+                double barycenter = (double) barycenterSum / (double) portsOfThisPC.size();
+                boolean nested = false;
+                for (PortComposition child : portGroup.getPortCompositions()) nested |= child instanceof PortGroup;
+                //without nested groups, the ports of an ordered group already are in the final order
+                if (nested || !portGroup.isOrdered()) portsOfThisPC.sort(Comparator.comparingInt(positions::get));
+                //order ports of this port group recursively
+                if (nested) {
+                    portsOfThisPC = orderPortsConstraintToPortGroups(portsOfThisPC, portGroup.getPortCompositions(),
+                            !portGroup.isOrdered());
+                }
+                orderedCompositions.add(new OrderedPorts(portsOfThisPC, barycenter));
+            }
         }
-        //concatenate all lists of these port compositions sorted by the barycenters
+
+        //re-sort port compositions as blocks by their barycenters (if we are allowed to -- it may be forbidden because
+        // we are in a port group with fixed order right now)
+        if (reSortPortCompositions) {
+            orderedCompositions.sort(Comparator.comparingDouble(composition -> composition.barycenter));
+        }
+        //concatenate all lists of these port compositions
         List<Port> resultingList = new ArrayList<>(idealPortOrder.size());
-        for (PortComposition portComposition : portCompositions) {
-            resultingList.addAll(portComposition2ports.get(portComposition));
+        for (OrderedPorts composition : orderedCompositions) {
+            resultingList.addAll(composition.ports);
         }
         return resultingList;
+    }
+
+    /**
+     * the ports of a port composition at one side of a vertex, already in their final order
+     */
+    private static class OrderedPorts {
+        private final List<Port> ports;
+        private final double barycenter;
+
+        private OrderedPorts(List<Port> ports, double barycenter) {
+            this.ports = ports;
+            this.barycenter = barycenter;
+        }
     }
 
     private double getBarycenter(Port port, SortingOrder orders) {

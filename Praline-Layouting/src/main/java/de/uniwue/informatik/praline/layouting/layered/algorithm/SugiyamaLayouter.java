@@ -607,6 +607,12 @@ public class SugiyamaLayouter implements PralineLayouter {
             rankToNodes.get(key).add(node);
         }
     }
+    private static int getOppositePosition(Port topPort, Edge edge, Map<Port, Integer> positions) {
+        Port bottomPort = edge.getPorts().get(0);
+        if (topPort.equals(bottomPort)) bottomPort = edge.getPorts().get(1);
+        return positions.get(bottomPort);
+    }
+
     public int countCrossings(SortingOrder sortingOrder) {
         // create Port lists
         List<List<Port>> topPorts = new ArrayList<>();
@@ -629,23 +635,18 @@ public class SugiyamaLayouter implements PralineLayouter {
         // count crossings
         int crossings = 0;
         for (int layer = 0; layer < (sortingOrder.getNodeOrder().size() - 1); layer++) {
-            for (int topPortPosition = 0; topPortPosition < topPorts.get(layer).size(); topPortPosition++) {
-                Port topPort = topPorts.get(layer).get(topPortPosition);
+            // number of edges that start further left, by the position of their other end (Fenwick tree)
+            int[] tree = new int[bottomPorts.get(layer + 1).size() + 1];
+            int edgeCount = 0;
+            for (Port topPort : topPorts.get(layer)) {
+                // edges of the same port do not cross each other, so first count and then add all of them
                 for (Edge edge : topPort.getEdges()) {
-                    Port bottomPort = edge.getPorts().get(0);
-                    if (topPort.equals(bottomPort)) bottomPort = edge.getPorts().get(1);
-                    int bottomPortPosition = 0;
-                    bottomPortPosition = positions.get(bottomPort);
-                    for (int topPosition = (topPortPosition + 1); topPosition < topPorts.get(layer).size();
-                         topPosition++) {
-                        Port crossingTopPort = topPorts.get(layer).get(topPosition);
-                        for (Edge crossingEdge : crossingTopPort.getEdges()) {
-                            Port crossingBottomPort = crossingEdge.getPorts().get(0);
-                            if (crossingTopPort.equals(crossingBottomPort))
-                                crossingBottomPort = crossingEdge.getPorts().get(1);
-                            if (positions.get(crossingBottomPort) < bottomPortPosition) crossings++;
-                        }
-                    }
+                    crossings += edgeCount;
+                    for (int i = getOppositePosition(topPort, edge, positions) + 1; i > 0; i -= i & -i) crossings -= tree[i];
+                }
+                for (Edge edge : topPort.getEdges()) {
+                    edgeCount++;
+                    for (int i = getOppositePosition(topPort, edge, positions) + 1; i < tree.length; i += i & -i) tree[i]++;
                 }
             }
         }
